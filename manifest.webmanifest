@@ -1,0 +1,11 @@
+{
+  "name": "우리 농장 판매대 장부",
+  "short_name": "판매대 장부",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f3f6ee",
+  "theme_color": "#124a27",
+  "lang": "ko",
+  "icons": [{"src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]
+}

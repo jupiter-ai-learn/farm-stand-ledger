@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>농장 판매대 장부</title>
+<meta name="description" content="채소 판매대용 판매 장부. 품목별 단가를 등록하고 판매를 기록하면 하루·날짜별 누적 매출이 집계됩니다. 기록은 휴대폰 안의 SQLite DB에 저장됩니다.">
+<meta name="theme-color" content="#124a27">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=Noto+Sans+KR:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 판매대 옆에서 한 손으로 쓰는 실용 장부, 따뜻하고 군더더기 없이
+   IDEA: 비닐하우스 앞 판매대의 가격표 카드와 손글씨 칠판
+   PICTURE: 펀치 구멍 난 가격표 버튼 격자가 곧 첫 화면의 그림
+   COLOUR and TYPE: 잎 녹색 바탕 머리띠, 하우스 비닐 흰색, 토마토 빨강 강조 / Do Hyeon 숫자·제목 + Noto Sans KR
+   LAYOUT: 머리띠에 오늘 매출, 탭 4개, 넓으면 가격표 왼쪽·입력 오른쪽, 좁으면 위아래 */
+:root{color-scheme:light dark;--bg:light-dark(#f3f6ee,#0e1811);--card:light-dark(#fff,#15231a);--ink:light-dark(#13261a,#e6efe4);--mut:light-dark(#566a5a,#9fb5a3);--line:light-dark(#d6e1cf,#28402e);--leaf:light-dark(#1d6a39,#3fae67);--tom:light-dark(#cf3a25,#ff6a52);--soft:light-dark(#e5f0dd,#1b2e21)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 'Noto Sans KR',system-ui,sans-serif;overflow-x:clip}
+.top{background:#124a27;color:#eef6ea;padding:18px max(4vw,16px) 0;background-image:repeating-linear-gradient(90deg,transparent 0 70px,rgba(255,255,255,.05) 70px 72px)}
+.brand{font-family:'Do Hyeon',sans-serif;font-size:clamp(26px,5vw,36px);line-height:1.05;margin:0}
+.kpis{display:flex;gap:clamp(18px,5vw,48px);flex-wrap:wrap;margin:12px 0 16px}
+.kpi b{font-family:'Do Hyeon',sans-serif;font-weight:400;font-size:clamp(30px,7vw,46px);display:block;line-height:1;white-space:nowrap}
+.kpi span{font-size:13px;opacity:.8}
+nav{display:flex;gap:4px;overflow-x:auto}
+nav a{flex:none;padding:11px 16px;color:#cfe3d2;text-decoration:none;border-radius:12px 12px 0 0;font-weight:600;min-height:44px}
+nav a[aria-current=page]{background:var(--bg);color:var(--ink)}
+main{max-width:1120px;margin:0 auto;padding:18px max(4vw,16px) 90px}
+section[data-view]{display:none}section.on{display:block}
+h2{font-family:'Do Hyeon',sans-serif;font-weight:400;font-size:28px;margin:4px 0 10px;line-height:1.1}
+h3{font-size:16px;margin:0 0 10px}
+.muted{color:var(--mut);font-size:14px}
+.banner{background:var(--soft);border:1px solid var(--line);padding:10px 14px;border-radius:12px;margin-bottom:12px;font-size:14px}
+.banner:empty{display:none}
+.sell{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:760px){.sell{grid-template-columns:minmax(0,1fr)}}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px}
+.tag{position:relative;text-align:left;background:var(--card);color:var(--ink);border:2px solid var(--line);border-radius:6px 18px 18px 18px;padding:14px 14px 12px;min-height:96px;display:flex;flex-direction:column;gap:2px;box-shadow:0 2px 0 var(--line)}
+.tag::after{content:"";position:absolute;top:10px;right:12px;width:10px;height:10px;border-radius:50%;background:var(--bg);border:2px solid var(--line)}
+.tag .n{font-weight:800;font-size:18px;padding-right:18px;overflow-wrap:anywhere}
+.tag .p{font-family:'Do Hyeon',sans-serif;font-size:24px;color:var(--leaf);margin-top:auto;white-space:nowrap}
+.tag .u{font-size:13px;color:var(--mut)}
+.tag.sel{border-color:var(--leaf);background:var(--soft);box-shadow:0 0 0 3px color-mix(in srgb,var(--leaf) 30%,transparent)}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.entry{position:sticky;top:12px}
+@media(max-width:760px){.entry{position:static}}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.field{display:grid;gap:4px;margin-bottom:12px}.field>span{font-size:13px;color:var(--mut);font-weight:600}
+.step{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.step button{width:52px;height:52px;font-size:24px;border:0;background:var(--soft);color:var(--ink)}
+.step input{width:86px;text-align:center;border:0;border-radius:0;font-size:20px;height:52px}
+input,select,textarea{font:inherit;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);min-height:44px;max-width:100%}
+button{font:inherit;cursor:pointer;min-height:44px}
+button:disabled{opacity:.5;cursor:default}
+.btn{background:var(--leaf);color:#fff;border:0;border-radius:12px;padding:10px 18px;font-weight:700}
+.btn.big{width:100%;font-size:20px;padding:14px;font-family:'Do Hyeon',sans-serif;font-weight:400}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.btn.sm{padding:6px 12px;min-height:40px;font-size:14px}
+.btn.red{background:var(--tom);color:#fff;border-color:var(--tom)}
+.chip{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 14px}
+.chip.sel{background:var(--leaf);color:#fff;border-color:var(--leaf)}
+:focus-visible{outline:3px solid var(--tom);outline-offset:2px}
+.amt{font-family:'Do Hyeon',sans-serif;font-size:32px;width:100%;text-align:right}
+.picked{font-family:'Do Hyeon',sans-serif;font-size:26px;line-height:1.1}
+table{width:100%;border-collapse:collapse}
+th,td{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{font-size:13px;color:var(--mut);font-weight:600}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+tfoot td{font-weight:800;border-bottom:0}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:14px}
+.fig{position:relative;min-height:260px}.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.legend{display:flex;gap:16px;font-size:13px;color:var(--mut);flex-wrap:wrap}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.empty{padding:28px 10px;text-align:center;color:var(--mut)}
+.toast{position:fixed;left:50%;bottom:20px;transform:translate(-50%,16px);opacity:0;pointer-events:none;background:#124a27;color:#fff;padding:12px 18px;border-radius:12px;transition:.25s;max-width:92vw;z-index:9;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+@media(prefers-reduced-motion:reduce){.toast{transition:none}}
+.scroll{overflow-x:auto}
+textarea{width:100%;min-height:140px;font-size:13px;font-family:ui-monospace,monospace}
+@media(max-width:600px){table{font-size:14px}}
+
+.file{display:inline-flex;align-items:center}
+.file input{position:absolute;width:1px;height:1px;opacity:0}
+</style></head><body>
+<header class="top">
+  <h1 class="brand">우리 농장 판매대 장부</h1>
+  <div class="kpis">
+    <div class="kpi"><b id="kToday">0원</b><span>오늘 매출</span></div>
+    <div class="kpi"><b id="kCount">0건</b><span>오늘 판매</span></div>
+    <div class="kpi"><b id="kAll">0원</b><span>누적 매출</span></div>
+  </div>
+  <nav><a href="#sell">판매 입력</a><a href="#day">일별 집계</a><a href="#total">누적·날짜별</a><a href="#setup">품목·설정</a></nav>
+</header>
+<main>
+  <div class="banner" id="banner">장부 DB를 여는 중이에요.</div>
+
+  <section data-view="sell">
+    <div class="sell">
+      <div>
+        <h2>무엇이 팔렸나요?</h2>
+        <div class="grid" id="tags"></div>
+      </div>
+      <div class="panel entry">
+        <div class="picked" id="picked">품목을 눌러 고르세요</div>
+        <div class="muted" id="pickedPrice">&nbsp;</div>
+        <div class="field" style="margin-top:12px"><span>수량</span>
+          <div class="step"><button type="button" id="minus" aria-label="수량 줄이기">−</button><input id="qty" type="number" inputmode="decimal" min="0" step="1" value="1" aria-label="수량"><button type="button" id="plus" aria-label="수량 늘리기">+</button></div>
+        </div>
+        <div class="field"><span>판매자</span><div class="row" id="sellerChips"></div></div>
+        <div class="field"><span>받은 금액 (원, 깎아 주면 고쳐 쓰세요)</span><input id="amt" class="amt" type="number" inputmode="numeric" min="0" step="100"></div>
+        <div class="field"><span>판매 날짜</span><input id="entryDate" type="date"></div>
+        <button class="btn big" id="record" type="button">판매 기록하기</button>
+        <div style="margin-top:14px"><h3>오늘 최근 판매</h3><div id="recent"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section data-view="day">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2 id="dayTitle">일별 집계</h2>
+      <div class="row"><button class="btn ghost sm" id="prevDay" type="button">◀ 전날</button><input type="date" id="viewDate" aria-label="날짜"><button class="btn ghost sm" id="nextDay" type="button">다음날 ▶</button></div>
+    </div>
+    <div class="two">
+      <div class="panel"><h3>품목별</h3><div class="scroll" id="dayVeg"></div></div>
+      <div class="panel"><h3>판매자별</h3><div id="daySeller"></div></div>
+    </div>
+    <div class="panel"><h3>판매 기록</h3><div class="scroll" id="dayList"></div></div>
+  </section>
+
+  <section data-view="total">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <h2>날짜별 매출과 누적</h2>
+      <div class="row" id="ranges"><button class="chip" data-r="7" type="button">최근 7일</button><button class="chip" data-r="30" type="button">최근 30일</button><button class="chip" data-r="month" type="button">이번 달</button><button class="chip" data-r="all" type="button">전체</button></div>
+    </div>
+    <div class="panel">
+      <div class="legend"><span><i style="background:var(--leaf)"></i>하루 매출</span><span><i style="background:var(--tom);height:3px"></i>누적 매출(기간 안)</span><span id="rangeSum"></span></div>
+      <div class="fig" id="fig"><svg id="chart" role="img" aria-label="날짜별 매출 그래프"></svg></div>
+    </div>
+    <div class="two">
+      <div class="panel"><h3>날짜별</h3><div class="scroll" id="byDate"></div></div>
+      <div class="panel"><h3>품목별 합계</h3><div class="scroll" id="byVegTotal"></div></div>
+    </div>
+    <div class="panel"><h3>판매 기록 내보내기</h3>
+      <p class="muted">고른 기간의 판매 기록을 엑셀에서 열 수 있는 CSV 파일로 받아요.</p>
+      <button class="btn" id="csvBtn" type="button">CSV 받기</button>
+    </div>
+  </section>
+
+  <section data-view="setup">
+    <div class="two">
+      <div class="panel">
+        <h3 id="vegFormTitle">품목 추가</h3>
+        <div class="field"><span>이름</span><input id="vName" maxlength="30" placeholder="예: 상추"></div>
+        <div class="row" id="suggest" style="margin:-4px 0 12px"></div>
+        <div class="row">
+          <label class="field" style="flex:1"><span>단가 (원)</span><input id="vPrice" type="number" inputmode="numeric" min="0" step="100"></label>
+          <label class="field"><span>단위</span><select id="vUnit"><option>봉지</option><option>kg</option><option>개</option><option>단</option><option>송이</option><option>박스</option><option>팩</option></select></label>
+        </div>
+        <div class="row"><button class="btn" id="vSave" type="button">저장</button><button class="btn ghost" id="vNew" type="button" hidden>새 품목으로</button></div>
+      </div>
+      <div class="panel"><h3>등록된 품목</h3><div id="vegList"></div></div>
+    </div>
+    <div class="two">
+      <div class="panel">
+        <h3>판매자</h3>
+        <div class="row"><input id="sName" maxlength="20" placeholder="이름" style="flex:1"><input id="sPhone" type="tel" inputmode="tel" maxlength="13" placeholder="휴대폰 (문자 알림용, 선택)" style="flex:1"><button class="btn" id="sAdd" type="button">추가</button></div>
+        <div id="sellerList" style="margin-top:10px"></div>
+      </div>
+      <div class="panel">
+        <h3>장부 DB 백업</h3>
+        <p class="muted" style="margin-top:0">기록은 이 휴대폰 브라우저 안의 SQLite DB에 저장돼요. 브라우저 데이터를 지우거나 휴대폰을 바꾸면 사라지니, 가끔 백업 파일을 받아 두세요. 다른 기기에서 백업 파일을 불러오면 같은 장부를 이어 쓸 수 있어요.</p>
+        <div class="row"><button class="btn" id="backup" type="button">DB 백업 받기</button><label class="btn ghost file">백업 불러오기<input type="file" id="restore" accept=".sqlite,.db,application/x-sqlite3,application/octet-stream"></label></div>
+        <p class="muted" id="dbInfo"></p>
+      </div>
+    </div>
+    <div class="panel">
+      <h3>판매 알림</h3>
+      <p class="muted" style="margin:0">아직 연결 전이에요. 연결하면 판매를 기록할 때 판매자 휴대폰으로 문자가 가도록 할 수 있어요.</p>
+    </div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="vendor/sql-wasm.js"></script>
+<script>
+{
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const won=n=>Math.round(+n||0).toLocaleString('ko-KR')+'원';
+const fq=q=>(+q||0).toLocaleString('ko-KR',{maximumFractionDigits:2});
+const ymd=(d=new Date())=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const pd=s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)};
+const addDays=(s,n)=>{const d=pd(s);d.setDate(d.getDate()+n);return ymd(d)};
+const hm=ts=>{const d=new Date(ts);return String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')};
+const korDate=s=>{const d=pd(s);return `${d.getMonth()+1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`};
+const ls={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const SUGG=['상추','깻잎','오이','풋고추','청양고추','방울토마토','토마토','애호박','가지','부추','쪽파','대파','시금치','열무'];
+const S={db:null,sel:null,seller:ls.get('seller',''),amtTouched:false,entryDate:ymd(),viewDate:ymd(),range:ls.get('range','30'),editId:null,last:null,armed:null,persist:true};
+let tt;
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),3200)}
+const banner=m=>{$('#banner').textContent=m};
+
+/* ---------- SQLite DB (sql.js) + IndexedDB 보관 ---------- */
+const SCHEMA=`
+CREATE TABLE IF NOT EXISTS veggies(id TEXT PRIMARY KEY,name TEXT NOT NULL,unit TEXT NOT NULL,price INTEGER NOT NULL,ord INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sellers(id TEXT PRIMARY KEY,name TEXT NOT NULL UNIQUE,phone TEXT,ord INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS sales(id TEXT PRIMARY KEY,day TEXT NOT NULL,ts INTEGER NOT NULL,veg_id TEXT,name TEXT NOT NULL,unit TEXT NOT NULL,price INTEGER NOT NULL,qty REAL NOT NULL,amount INTEGER NOT NULL,seller TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS sales_day ON sales(day);`;
+const IDB={open(){return new Promise((ok,no)=>{const r=indexedDB.open('farm-ledger',1);r.onupgradeneeded=()=>r.result.createObjectStore('files');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)})},
+  async get(){const d=await IDB.open();return new Promise((ok,no)=>{const r=d.transaction('files').objectStore('files').get('ledger.sqlite');r.onsuccess=()=>ok(r.result||null);r.onerror=()=>no(r.error)})},
+  async put(bytes){const d=await IDB.open();return new Promise((ok,no)=>{const t=d.transaction('files','readwrite');t.objectStore('files').put(bytes,'ledger.sqlite');t.oncomplete=ok;t.onerror=()=>no(t.error)})}};
+let saving=Promise.resolve();
+function persist(){if(!S.persist)return;const bytes=S.db.export();saving=saving.then(()=>IDB.put(bytes)).catch(()=>{banner('휴대폰에 저장하지 못했어요. 저장 공간을 확인하고 DB 백업을 받아 두세요.')})}
+function all(sql,p=[]){const st=S.db.prepare(sql);st.bind(p);const out=[];while(st.step())out.push(st.getAsObject());st.free();return out}
+const one=(sql,p)=>all(sql,p)[0]||{};
+function exec(sql,p=[]){S.db.run(sql,p);persist()}
+function txn(fn){S.db.run('BEGIN');try{fn();S.db.run('COMMIT')}catch(e){S.db.run('ROLLBACK');throw e}persist()}
+const veg=()=>all('SELECT * FROM veggies ORDER BY ord,name');
+const sellers=()=>all('SELECT * FROM sellers ORDER BY ord,name');
+const salesOf=d=>all('SELECT * FROM sales WHERE day=? ORDER BY ts',[d]);
+function byVeg(from,to){return all(`SELECT COALESCE(veg_id,name) k,name,unit,SUM(qty) qty,SUM(amount) amount,COUNT(*) count FROM sales WHERE day BETWEEN ? AND ? GROUP BY k,name,unit ORDER BY amount DESC`,[from,to])}
+
+/* ---------- 화면 ---------- */
+const VIEWS=['sell','day','total','setup'];
+const view=()=>VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):'sell';
+function route(){const v=view();$$('section[data-view]').forEach(s=>s.classList.toggle('on',s.dataset.view===v));$$('nav a').forEach(a=>a.getAttribute('href')==='#'+v?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));render()}
+function render(){if(!S.db)return;renderHead();const v=view();if(v==='sell'){renderTags();renderEntry();renderRecent()}else if(v==='day')renderDay();else if(v==='total')renderTotal();else renderSetup()}
+function renderHead(){const t=one('SELECT COUNT(*) c,COALESCE(SUM(amount),0) a FROM sales WHERE day=?',[ymd()]);$('#kToday').textContent=won(t.a);$('#kCount').textContent=t.c+'건';$('#kAll').textContent=won(one('SELECT COALESCE(SUM(amount),0) a FROM sales').a)}
+function renderTags(){const g=$('#tags'),V=veg();if(!V.length){g.innerHTML='<div class="empty" style="grid-column:1/-1">아직 등록된 품목이 없어요.<br><a href="#setup">품목·설정</a>에서 채소와 단가를 먼저 등록해 주세요.</div>';return}
+  g.innerHTML=V.map(v=>`<button type="button" class="tag${v.id===S.sel?' sel':''}" data-vid="${esc(v.id)}"><span class="n">${esc(v.name)}</span><span class="p">${won(v.price)}</span><span class="u">1${esc(v.unit)}</span></button>`).join('')}
+const curVeg=()=>S.sel?all('SELECT * FROM veggies WHERE id=?',[S.sel])[0]:null;
+function renderEntry(){const v=curVeg();$('#picked').textContent=v?v.name:'품목을 눌러 고르세요';$('#pickedPrice').textContent=v?`${won(v.price)} / ${v.unit}`:' ';
+  $('#qty').step=v&&v.unit==='kg'?'0.1':'1';
+  if(!S.amtTouched&&document.activeElement!==$('#amt'))$('#amt').value=v?Math.round((+v.price||0)*(+$('#qty').value||0)):'';
+  if(document.activeElement!==$('#entryDate'))$('#entryDate').value=S.entryDate;
+  $('#record').textContent=S.entryDate===ymd()?'판매 기록하기':`${korDate(S.entryDate)} 판매로 기록하기`;
+  const names=sellers().map(s=>s.name);
+  $('#sellerChips').innerHTML=names.map(n=>`<button type="button" class="chip${n===S.seller?' sel':''}" data-seller="${esc(n)}">${esc(n)}</button>`).join('')+`<button type="button" class="chip${!S.seller?' sel':''}" data-seller="">미지정</button>`+(names.length?'':` <a class="muted" href="#setup">판매자 등록</a>`)}
+function renderRecent(){const t=all('SELECT * FROM sales WHERE day=? ORDER BY ts DESC LIMIT 6',[ymd()]);const el=$('#recent');if(!t.length){el.innerHTML='<p class="muted">오늘은 아직 기록이 없어요.</p>';return}
+  el.innerHTML=`<table><tbody>${t.map(x=>`<tr><td class="num">${hm(x.ts)}</td><td>${esc(x.name)} ${fq(x.qty)}${esc(x.unit)}<div class="muted">${esc(x.seller||'미지정')}</div></td><td class="num">${won(x.amount)}</td></tr>`).join('')}</tbody></table>`+(S.last&&t.some(x=>x.id===S.last)?`<button class="btn ghost sm" id="undo" type="button" style="margin-top:8px">방금 기록 취소</button>`:'')}
+function vegTable(rows){if(!rows.length)return '<p class="empty">기록이 없어요.</p>';
+  return `<table><thead><tr><th>품목</th><th class="num">판매량</th><th class="num">건수</th><th class="num">금액</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td class="num">${fq(r.qty)}${esc(r.unit)}</td><td class="num">${r.count}</td><td class="num">${won(r.amount)}</td></tr>`).join('')}</tbody><tfoot><tr><td>합계</td><td></td><td class="num">${rows.reduce((a,r)=>a+r.count,0)}</td><td class="num">${won(rows.reduce((a,r)=>a+r.amount,0))}</td></tr></tfoot></table>`}
+function renderDay(){const d=S.viewDate;if(document.activeElement!==$('#viewDate'))$('#viewDate').value=d;$('#dayTitle').textContent=korDate(d)+(d===ymd()?' · 오늘':'');
+  $('#dayVeg').innerHTML=vegTable(byVeg(d,d));
+  const sl=all(`SELECT CASE WHEN seller='' THEN '미지정' ELSE seller END n,SUM(amount) a,COUNT(*) c FROM sales WHERE day=? GROUP BY n ORDER BY a DESC`,[d]);
+  $('#daySeller').innerHTML=sl.length?`<table><tbody>${sl.map(r=>`<tr><td>${esc(r.n)}</td><td class="num">${r.c}건</td><td class="num">${won(r.a)}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">기록이 없어요.</p>';
+  const list=salesOf(d);$('#dayList').innerHTML=list.length?`<table><thead><tr><th>시간</th><th>품목</th><th class="num">수량</th><th class="num">금액</th><th>판매자</th><th></th></tr></thead><tbody>${list.map(x=>`<tr><td class="num">${hm(x.ts)}</td><td>${esc(x.name)}</td><td class="num">${fq(x.qty)}${esc(x.unit)}</td><td class="num">${won(x.amount)}</td><td>${esc(x.seller||'미지정')}</td><td class="num"><button type="button" class="btn sm ${S.armed==='s:'+x.id?'red':'ghost'}" data-delsale="${esc(x.id)}">${S.armed==='s:'+x.id?'정말 삭제':'삭제'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">이 날은 기록이 없어요.</p>'}
+function rangeDates(){const t=ymd();if(S.range==='all')return[one('SELECT MIN(day) d FROM sales').d||t,t];if(S.range==='month')return[t.slice(0,8)+'01',t];return[addDays(t,-(+S.range-1)),t]}
+function renderTotal(){$$('#ranges .chip').forEach(b=>b.classList.toggle('sel',b.dataset.r===S.range));const[from,to]=rangeDates();
+  const days=all('SELECT day,COUNT(*) c,SUM(amount) a FROM sales GROUP BY day ORDER BY day');let run=0;const cum={};for(const r of days){run+=r.a;cum[r.day]=run}
+  const rows=days.filter(r=>r.day>=from&&r.day<=to);$('#rangeSum').textContent=`이 기간 ${won(rows.reduce((a,r)=>a+r.a,0))} · ${rows.reduce((a,r)=>a+r.c,0)}건`;
+  $('#byDate').innerHTML=rows.length?`<table><thead><tr><th>날짜</th><th class="num">건수</th><th class="num">하루 매출</th><th class="num">처음부터 누적</th></tr></thead><tbody>${[...rows].reverse().map(r=>`<tr><td><a href="#day" data-goday="${esc(r.day)}">${korDate(r.day)}</a></td><td class="num">${r.c}</td><td class="num">${won(r.a)}</td><td class="num">${won(cum[r.day])}</td></tr>`).join('')}</tbody></table>`:'<p class="empty">이 기간에는 기록이 없어요.</p>';
+  $('#byVegTotal').innerHTML=vegTable(byVeg(from,to));S.chartRows=rows;drawChart()}
+function drawChart(){const s=$('#chart');const rows=S.chartRows||[];const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;
+  if(!rows.length){s.innerHTML=`<text x="${W/2}" y="${H/2}" text-anchor="middle" fill="currentColor" opacity=".6" font-size="14">기록이 쌓이면 여기에 그래프가 그려져요</text>`;return}
+  const nar=W<520,L=nar?8:64,R=8,T=16,B=28,iw=W-L-R,ih=H-T-B,max=Math.max(...rows.map(r=>r.a),1),n=rows.length,bw=iw/n;let run=0;const pts=rows.map((r,i)=>{run+=r.a;return[L+bw*(i+.5),run]});const cmax=run||1;
+  let g='';if(!nar)for(const f of[0,.5,1]){const y=T+ih*(1-f);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="currentColor" opacity=".12"/><text x="${L-6}" y="${y+4}" text-anchor="end" font-size="12" fill="currentColor" opacity=".6">${Math.round(max*f/1000).toLocaleString('ko-KR')}천</text>`}
+  g+=rows.map((r,i)=>{const h=ih*r.a/max;return`<rect x="${L+bw*i+bw*.15}" y="${T+ih-h}" width="${Math.max(bw*.7,1)}" height="${h}" rx="3" fill="var(--leaf)"><title>${esc(korDate(r.day))} ${esc(won(r.a))}</title></rect>`}).join('');
+  g+=`<polyline fill="none" stroke="var(--tom)" stroke-width="2.5" points="${pts.map(([x,v])=>`${x},${T+ih*(1-v/cmax)}`).join(' ')}"/>`;
+  const lab=[0,n-1].filter((v,i,a)=>a.indexOf(v)===i);g+=lab.map(i=>{const d=pd(rows[i].day);return`<text x="${L+bw*(i+.5)}" y="${H-8}" text-anchor="${n>1?(i?'end':'start'):'middle'}" font-size="12" fill="currentColor" opacity=".7">${d.getMonth()+1}/${d.getDate()}</text>`}).join('');s.innerHTML=g}
+if(window.ResizeObserver){const ro=new ResizeObserver(()=>{if(S.db&&view()==='total')drawChart()});ro.observe($('#fig'))}
+function renderSetup(){const V=veg(),P=sellers();$('#vegFormTitle').textContent=S.editId?'품목 수정':'품목 추가';$('#vNew').hidden=!S.editId;
+  $('#suggest').innerHTML=SUGG.filter(n=>!V.some(v=>v.name===n)).slice(0,10).map(n=>`<button type="button" class="chip" data-sugg="${esc(n)}">${esc(n)}</button>`).join('');
+  $('#vegList').innerHTML=V.length?`<table><tbody>${V.map(v=>`<tr><td>${esc(v.name)}<div class="muted">${won(v.price)} / ${esc(v.unit)}</div></td><td class="num"><button type="button" class="btn ghost sm" data-editveg="${esc(v.id)}">수정</button> <button type="button" class="btn sm ${S.armed==='v:'+v.id?'red':'ghost'}" data-delveg="${esc(v.id)}">${S.armed==='v:'+v.id?'정말 삭제':'삭제'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="empty">왼쪽에서 첫 품목을 등록해 주세요.</p>';
+  $('#sellerList').innerHTML=P.length?`<table><tbody>${P.map(p=>`<tr><td>${esc(p.name)}<div class="muted">${esc(p.phone||'휴대폰 없음')}</div></td><td class="num"><button type="button" class="btn sm ${S.armed==='p:'+p.id?'red':'ghost'}" data-delseller="${esc(p.id)}">${S.armed==='p:'+p.id?'정말 삭제':'삭제'}</button></td></tr>`).join('')}</tbody></table>`:'<p class="muted">판매하는 분 이름을 등록하면 판매 입력에서 바로 고를 수 있어요.</p>';
+  const c=one('SELECT COUNT(*) c,MIN(day) f FROM sales');$('#dbInfo').textContent=`판매 기록 ${c.c}건${c.f?` · ${korDate(c.f)}부터`:''}`}
+
+/* ---------- 동작 ---------- */
+function setQty(v){const st=+$('#qty').step||1;v=Math.max(st,Math.round(v*10)/10);$('#qty').value=v;S.amtTouched=false;renderEntry()}
+function record(){const v=curVeg();if(!v)return toast('먼저 품목을 눌러 고르세요');const qty=+$('#qty').value;if(!(qty>0))return toast('수량을 확인해 주세요');
+  const amount=Math.round(+$('#amt').value||0),d=S.entryDate||ymd(),now=new Date();let ts=now.getTime();if(d!==ymd()){const x=pd(d);x.setHours(now.getHours(),now.getMinutes());ts=x.getTime()}
+  const id=uid();exec('INSERT INTO sales(id,day,ts,veg_id,name,unit,price,qty,amount,seller) VALUES(?,?,?,?,?,?,?,?,?,?)',[id,d,ts,v.id,v.name,v.unit,v.price,qty,amount,S.seller||'']);
+  S.last=d===ymd()?id:null;toast(`기록했어요: ${v.name} ${fq(qty)}${v.unit} ${won(amount)}`);$('#qty').value=1;S.amtTouched=false;render()}
+function saveVeg(){const name=$('#vName').value.trim(),price=Math.round(+$('#vPrice').value||0),unit=$('#vUnit').value;if(!name)return toast('이름을 적어 주세요');if(!(price>0))return toast('단가를 적어 주세요');
+  if(S.editId){exec('UPDATE veggies SET name=?,price=?,unit=? WHERE id=?',[name,price,unit,S.editId]);toast('수정했어요. 지난 판매는 그때 가격 그대로 남아요.')}else{exec('INSERT INTO veggies(id,name,unit,price,ord) VALUES(?,?,?,?,?)',[uid(),name,unit,price,Date.now()]);toast('등록했어요')}
+  S.editId=null;$('#vName').value='';$('#vPrice').value='';render()}
+function arm(key){if(S.armed===key){S.armed=null;return true}S.armed=key;render();setTimeout(()=>{if(S.armed===key){S.armed=null;render()}},4000);return false}
+function save(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000)}
+function exportCsv(){const[from,to]=rangeDates();const rows=all('SELECT * FROM sales WHERE day BETWEEN ? AND ? ORDER BY ts',[from,to]);if(!rows.length)return toast('이 기간에는 기록이 없어요');
+  const cell=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+  const lines=[['날짜','시간','품목','단위','단가','수량','금액','판매자']].concat(rows.map(r=>[r.day,hm(r.ts),r.name,r.unit,r.price,r.qty,r.amount,r.seller||'미지정']));
+  save(new Blob(['﻿'+lines.map(l=>l.map(cell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),`판매기록_${from}_${to}.csv`)}
+async function restore(file){if(!file)return;try{const bytes=new Uint8Array(await file.arrayBuffer());const test=new S.SQL.Database(bytes);const t=test.exec("SELECT name FROM sqlite_master WHERE type='table'").flatMap(r=>r.values.map(v=>v[0]));test.close();
+  if(!['veggies','sellers','sales'].every(n=>t.includes(n)))return toast('이 장부의 백업 파일이 아니에요');
+  if(!arm('restore')){toast('불러오면 지금 기록이 백업 내용으로 바뀌어요. 같은 파일을 한 번 더 고르면 불러와요.');return}
+  S.db.close();S.db=new S.SQL.Database(bytes);S.db.run(SCHEMA);persist();S.sel=null;S.last=null;toast('백업을 불러왔어요');render()}catch(e){toast('파일을 열지 못했어요')}finally{$('#restore').value=''}}
+
+document.addEventListener('click',e=>{const t=e.target.closest('button,a');if(!t||!S.db)return;const ds=t.dataset;
+  if(ds.vid){S.sel=ds.vid;S.amtTouched=false;renderTags();renderEntry();if(innerWidth<=760)$('.entry').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion:reduce)').matches?'auto':'smooth',block:'start'})}
+  else if('seller' in ds){S.seller=ds.seller;ls.set('seller',S.seller);renderEntry()}
+  else if(t.id==='minus')setQty((+$('#qty').value||0)-(+$('#qty').step||1));
+  else if(t.id==='plus')setQty((+$('#qty').value||0)+(+$('#qty').step||1));
+  else if(t.id==='record')record();
+  else if(t.id==='undo'&&S.last){exec('DELETE FROM sales WHERE id=?',[S.last]);S.last=null;toast('방금 기록을 지웠어요');render()}
+  else if(ds.delsale){if(arm('s:'+ds.delsale)){exec('DELETE FROM sales WHERE id=?',[ds.delsale]);toast('기록을 지웠어요');render()}}
+  else if(t.id==='prevDay'||t.id==='nextDay'){S.viewDate=addDays(S.viewDate,t.id==='prevDay'?-1:1);S.armed=null;renderDay()}
+  else if(ds.goday){S.viewDate=ds.goday}
+  else if(ds.r){S.range=ds.r;ls.set('range',S.range);renderTotal()}
+  else if(t.id==='csvBtn')exportCsv();
+  else if(t.id==='backup'){save(new Blob([S.db.export()],{type:'application/x-sqlite3'}),`농장장부_${ymd()}.sqlite`);ls.set('lastBackup',ymd())}
+  else if(ds.sugg){$('#vName').value=ds.sugg;$('#vPrice').focus()}
+  else if(t.id==='vSave')saveVeg();
+  else if(t.id==='vNew'){S.editId=null;$('#vName').value='';$('#vPrice').value='';renderSetup()}
+  else if(ds.editveg){const v=all('SELECT * FROM veggies WHERE id=?',[ds.editveg])[0];if(v){S.editId=v.id;$('#vName').value=v.name;$('#vPrice').value=v.price;$('#vUnit').value=v.unit;renderSetup();$('#vName').focus()}}
+  else if(ds.delveg){if(arm('v:'+ds.delveg)){exec('DELETE FROM veggies WHERE id=?',[ds.delveg]);if(S.sel===ds.delveg)S.sel=null;toast('품목을 지웠어요. 지난 판매 기록은 그대로 남아요.');render()}}
+  else if(t.id==='sAdd'){const name=$('#sName').value.trim(),phone=$('#sPhone').value.trim();if(!name)return toast('이름을 적어 주세요');if(sellers().some(p=>p.name===name))return toast('이미 있는 이름이에요');exec('INSERT INTO sellers(id,name,phone,ord) VALUES(?,?,?,?)',[uid(),name,phone,Date.now()]);$('#sName').value='';$('#sPhone').value='';render()}
+  else if(ds.delseller){if(arm('p:'+ds.delseller)){exec('DELETE FROM sellers WHERE id=?',[ds.delseller]);render()}}
+});
+$('#qty').addEventListener('input',()=>{S.amtTouched=false;renderEntry()});
+$('#amt').addEventListener('input',()=>{S.amtTouched=true});
+$('#entryDate').addEventListener('change',e=>{S.entryDate=e.target.value||ymd();renderEntry()});
+$('#viewDate').addEventListener('change',e=>{if(e.target.value){S.viewDate=e.target.value;renderDay()}});
+$('#restore').addEventListener('change',e=>restore(e.target.files[0]));
+addEventListener('hashchange',route);
+
+(async()=>{route();
+  try{S.SQL=await initSqlJs({locateFile:f=>'vendor/'+f})}catch(e){banner('장부 DB를 열지 못했어요. 인터넷에 연결된 상태로 한 번 다시 열어 주세요.');return}
+  let bytes=null;try{bytes=await IDB.get()}catch(e){S.persist=false}
+  S.db=bytes?new S.SQL.Database(bytes):new S.SQL.Database();S.db.run(SCHEMA);
+  if(!S.persist)banner('이 브라우저에서는 기록을 저장할 수 없어요. 개인정보 보호(시크릿) 모드라면 일반 모드로 열어 주세요.');
+  else{banner('');if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{});if(!bytes)persist()}
+  const lb=ls.get('lastBackup',null),n=one('SELECT COUNT(*) c FROM sales').c;if(S.persist&&n>0&&(!lb||lb<addDays(ymd(),-7)))banner('일주일 넘게 백업을 받지 않았어요. 품목·설정에서 DB 백업을 받아 두세요.');
+  render();
+  if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})})();
+}
+</script>
+</body></html>
