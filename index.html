@@ -83,7 +83,31 @@ textarea{width:100%;min-height:140px;font-size:13px;font-family:ui-monospace,mon
 
 .file{display:inline-flex;align-items:center}
 .file input{position:absolute;width:1px;height:1px;opacity:0}
-</style></head><body>
+body.locked header,body.locked main{display:none}
+.lock{display:none;min-height:100vh;place-items:center;padding:24px 16px;background:#124a27;background-image:repeating-linear-gradient(90deg,transparent 0 70px,rgba(255,255,255,.05) 70px 72px)}
+body.locked .lock{display:grid}
+.lockbox{width:min(100%,380px);background:var(--card);border-radius:18px;padding:24px 20px;box-shadow:0 10px 40px rgba(0,0,0,.3)}
+.lockbox .brand{color:var(--ink);font-size:28px;margin-bottom:6px}
+.lockbox input{width:100%}
+.err{color:var(--tom);font-weight:600;min-height:1.5em;margin:8px 0 0}
+.linkbtn{background:none;border:0;color:var(--mut);text-decoration:underline;padding:8px 0}
+</style></head><body class="locked">
+<div class="lock" id="lock">
+  <form class="lockbox" id="lockForm" autocomplete="off" novalidate>
+    <h1 class="brand">우리 농장 판매대 장부</h1>
+    <p class="muted" id="lockMsg">비밀번호를 넣어 주세요.</p>
+    <label class="field"><span id="pw1Label">비밀번호</span><input id="pw1" type="password" autocomplete="current-password"></label>
+    <label class="field" id="pw2Wrap" hidden><span>비밀번호 한 번 더</span><input id="pw2" type="password" autocomplete="new-password"></label>
+    <button class="btn big" id="lockBtn" type="submit">열기</button>
+    <p class="err" id="lockErr" role="alert"></p>
+    <button type="button" class="linkbtn" id="forgot" hidden>비밀번호를 잊었어요</button>
+    <div id="resetBox" hidden>
+      <p class="muted">비밀번호는 되찾을 수 없어요. 이 휴대폰의 장부를 모두 지우고 새로 시작할 수는 있어요. 백업 파일이 있으면 새 비밀번호를 정한 뒤 품목·설정에서 불러오면 돼요.</p>
+      <label class="field"><span>지우려면 "초기화"라고 적어 주세요</span><input id="resetWord" autocomplete="off"></label>
+      <button type="button" class="btn red" id="resetBtn">장부 지우고 새로 시작</button>
+    </div>
+  </form>
+</div>
 <header class="top">
   <h1 class="brand">우리 농장 판매대 장부</h1>
   <div class="kpis">
@@ -174,6 +198,12 @@ textarea{width:100%;min-height:140px;font-size:13px;font-family:ui-monospace,mon
         <div class="row"><button class="btn" id="backup" type="button">DB 백업 받기</button><label class="btn ghost file">백업 불러오기<input type="file" id="restore" accept=".sqlite,.db,application/x-sqlite3,application/octet-stream"></label></div>
         <p class="muted" id="dbInfo"></p>
       </div>
+    </div>
+    <div class="panel">
+      <h3>비밀번호</h3>
+      <p class="muted" style="margin-top:0">장부를 열 때 묻는 비밀번호예요. 이 휴대폰 안에만 암호화해서 저장돼요. 앱을 5분 넘게 내려 두면 다시 잠겨요.</p>
+      <div class="row"><input id="cpOld" type="password" placeholder="지금 비밀번호" autocomplete="current-password" style="flex:1"><input id="cpNew" type="password" placeholder="새 비밀번호 (4자 이상)" autocomplete="new-password" style="flex:1"><input id="cpNew2" type="password" placeholder="새 비밀번호 한 번 더" autocomplete="new-password" style="flex:1"></div>
+      <div class="row" style="margin-top:10px"><button class="btn" id="cpSave" type="button">비밀번호 바꾸기</button><button class="btn ghost" id="lockNow" type="button">지금 잠그기</button></div>
     </div>
     <div class="panel">
       <h3>판매 알림</h3>
@@ -315,7 +345,41 @@ $('#viewDate').addEventListener('change',e=>{if(e.target.value){S.viewDate=e.tar
 $('#restore').addEventListener('change',e=>restore(e.target.files[0]));
 addEventListener('hashchange',route);
 
-(async()=>{route();
+/* ---------- 비밀번호 잠금 (PBKDF2, 이 휴대폰에만 저장) ---------- */
+const LOCK_KEY='farm-lock',ITER=200000;
+const b64=u=>btoa(String.fromCharCode(...new Uint8Array(u)));
+const ub64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function derive(pw,salt,iter){const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(pw),'PBKDF2',false,['deriveBits']);return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt,iterations:iter,hash:'SHA-256'},k,256))}
+async function makeLock(pw){const salt=crypto.getRandomValues(new Uint8Array(16));return{v:1,salt:b64(salt),iter:ITER,hash:await derive(pw,salt,ITER)}}
+async function checkPw(pw,L){try{return(await derive(pw,ub64(L.salt),L.iter))===L.hash}catch(e){return false}}
+function saveLock(L){try{localStorage.setItem(LOCK_KEY,JSON.stringify(L));return localStorage.getItem(LOCK_KEY)!==null}catch(e){return false}}
+let fails=0,waitUntil=0,unlockResolve=null;
+function showLock(){const L=ls.get(LOCK_KEY,null),setup=!L;document.body.classList.add('locked');
+  $('#lockMsg').textContent=setup?'처음 쓰시네요. 장부를 열 때 쓸 비밀번호를 정해 주세요. 4자 이상, 이 휴대폰에만 저장돼요.':'비밀번호를 넣어 주세요.';
+  $('#pw1Label').textContent=setup?'새 비밀번호':'비밀번호';$('#pw1').autocomplete=setup?'new-password':'current-password';
+  $('#pw2Wrap').hidden=!setup;$('#forgot').hidden=setup;$('#resetBox').hidden=true;$('#lockBtn').textContent=setup?'비밀번호 정하고 시작':'열기';
+  $('#pw1').value='';$('#pw2').value='';$('#lockErr').textContent='';setTimeout(()=>$('#pw1').focus(),50);
+  return new Promise(r=>{unlockResolve=r})}
+function unlocked(){document.body.classList.remove('locked');$('#pw1').value='';$('#pw2').value='';const r=unlockResolve;unlockResolve=null;if(r)r();render()}
+$('#lockForm').addEventListener('submit',async e=>{e.preventDefault();const L=ls.get(LOCK_KEY,null),pw=$('#pw1').value,err=$('#lockErr');
+  if(!window.crypto||!crypto.subtle){err.textContent='이 브라우저에서는 비밀번호 기능을 쓸 수 없어요. 최신 크롬이나 사파리로 열어 주세요.';return}
+  if(!L){if(pw.length<4)return err.textContent='4자 이상으로 정해 주세요.';if(pw!==$('#pw2').value)return err.textContent='두 번 적은 비밀번호가 달라요.';
+    $('#lockBtn').disabled=true;const nl=await makeLock(pw);$('#lockBtn').disabled=false;if(!saveLock(nl))return err.textContent='이 브라우저에 저장할 수 없어요. 개인정보 보호(시크릿) 모드라면 일반 모드로 열어 주세요.';toast('비밀번호를 정했어요');return unlocked()}
+  if(Date.now()<waitUntil)return err.textContent=`잠시 뒤에 다시 해 주세요 (${Math.ceil((waitUntil-Date.now())/1000)}초).`;
+  $('#lockBtn').disabled=true;const ok=await checkPw(pw,L);$('#lockBtn').disabled=false;
+  if(ok){fails=0;return unlocked()}fails++;$('#pw1').value='';if(fails>=5){waitUntil=Date.now()+30000;fails=0;err.textContent='5번 틀렸어요. 30초 뒤에 다시 해 주세요.'}else err.textContent='비밀번호가 맞지 않아요.'});
+$('#forgot').addEventListener('click',()=>{$('#resetBox').hidden=false;$('#resetWord').focus()});
+$('#resetBtn').addEventListener('click',async()=>{if($('#resetWord').value.trim()!=='초기화')return $('#lockErr').textContent='"초기화"라고 적어야 지울 수 있어요.';
+  try{if(S.db){S.db.close();S.db=null}await new Promise(r=>{const q=indexedDB.deleteDatabase('farm-ledger');q.onsuccess=q.onerror=q.onblocked=()=>r()})}catch(e){}
+  try{localStorage.removeItem(LOCK_KEY)}catch(e){}location.reload()});
+document.addEventListener('click',async e=>{const t=e.target.closest('button');if(!t||!S.db)return;
+  if(t.id==='lockNow')showLock();
+  else if(t.id==='cpSave'){const L=ls.get(LOCK_KEY,null),o=$('#cpOld').value,n=$('#cpNew').value;if(!L)return;
+    if(!(await checkPw(o,L)))return toast('지금 비밀번호가 맞지 않아요');if(n.length<4)return toast('새 비밀번호는 4자 이상으로 정해 주세요');if(n!==$('#cpNew2').value)return toast('새 비밀번호를 두 번 똑같이 적어 주세요');
+    if(!saveLock(await makeLock(n)))return toast('저장하지 못했어요');['#cpOld','#cpNew','#cpNew2'].forEach(s=>$(s).value='');toast('비밀번호를 바꿨어요')}});
+let hiddenAt=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)hiddenAt=Date.now();else if(hiddenAt&&Date.now()-hiddenAt>5*60e3&&!document.body.classList.contains('locked'))showLock()});
+
+(async()=>{await showLock();route();
   try{S.SQL=await initSqlJs({locateFile:f=>'vendor/'+f})}catch(e){banner('장부 DB를 열지 못했어요. 인터넷에 연결된 상태로 한 번 다시 열어 주세요.');return}
   let bytes=null;try{bytes=await IDB.get()}catch(e){S.persist=false}
   S.db=bytes?new S.SQL.Database(bytes):new S.SQL.Database();S.db.run(SCHEMA);
